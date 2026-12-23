@@ -1,0 +1,35 @@
+services:
+  web:
+    build: .
+    ports:
+      - "${PORT:-3000}:3000"
+    environment:
+      - BEN_URL=http://ben:8085
+      # 以下在啟動時有設定才傳入
+      - WORKERS
+      - SECURE_COOKIE
+      - TRUST_PROXY
+    volumes:
+      - data:/app/data
+    networks: [public, bots]
+    restart: unless-stopped
+
+  # BEN採GPLv3，只當獨立服務透過HTTP使用。固定在0.9.0.5，因為0.9.0.6到0.9.0.10的映像缺少cardbot模組，API無法啟動
+  ben:
+    image: ghcr.io/lorserker/ben:0.9.0.5@sha256:4c2ae4eb426c6383540f080e05a0dc73ec2693a39caf1630caf04eba6ab79171
+    command: ["python3", "gameapi.py", "--host", "0.0.0.0", "--port", "8085", "--allowed-hosts", "ben", "--nolimit", "True", "--record", "False"]
+    # 沒有ports，而且bots是內部網路，只有web連得到
+    networks: [bots]
+    # 請求網址裡有牌，所以不留日誌。要除錯時先改掉這兩項
+    logging:
+      driver: none
+    tmpfs: [/app/logs]
+    restart: unless-stopped
+
+networks:
+  public:
+  bots:
+    internal: true
+
+volumes:
+  data:

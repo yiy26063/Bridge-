@@ -51,6 +51,9 @@ input {
 .stepper b { font-size: 3rem; line-height: 1; margin-right: 4px; font-variant-numeric: tabular-nums; }
 .stepper output { min-width: 100px; }
 
+.choice { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.choice button { min-height: 52px; }
+
 .icon { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
 .icon-button { width: 44px; height: 44px; display: grid; place-items: center; border-radius: 10px; flex-shrink: 0; }
 .icon-button.off { opacity: .2; }
@@ -82,6 +85,12 @@ input {
 .auction th em { font-style: normal; font-size: .68rem; background: #fff; color: #1b2233; border-radius: 4px; padding: 1px 3px; margin-left: 3px; vertical-align: 1px; }
 .auction td { text-align: center; height: 28px; }
 .pass { color: var(--muted); font-size: .85em; }
+.auction td button {
+  min-height: 0; height: 26px; width: 100%; padding: 0; background: none; border: 0; border-radius: 6px; font-weight: 400;
+  text-decoration: underline dotted var(--muted); text-underline-offset: 4px;
+}
+.double { color: #ff8078; font-weight: 700; } .redouble { color: #74b8ff; font-weight: 700; }
+.primary .double, .primary .redouble { color: inherit; }
 .turn { color: var(--accent); font-weight: 700; }
 
 .result { flex: 1; min-height: 0; display: grid; grid-template-columns: 78px minmax(0, 1fr) 78px; gap: 6px; }
@@ -105,6 +114,9 @@ input {
 [aria-pressed='true'] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); background: #3a3018; }
 .confirm { display: grid; grid-template-columns: 1fr 2fr; gap: 6px; margin-top: 8px; }
 .confirm button { min-height: 50px; font-size: 1.05rem; }
+.confirm.compete { grid-template-columns: 1.2fr 1fr 1fr 3fr; }
+.confirm.compete button { padding: 0 4px; }
+.retry { display: grid; gap: 10px; justify-items: center; padding: 6px 0; flex-shrink: 0; text-align: center; }
 .waiting { text-align: center; display: grid; gap: 14px; padding: 20px 0; flex-shrink: 0; }
 
 dialog {
@@ -116,12 +128,14 @@ dialog::backdrop { background: #000a; }
 dialog header { display: flex; align-items: center; justify-content: space-between; padding: 10px 12px 10px 18px; border-bottom: 1px solid var(--line); }
 dialog ol { list-style: none; padding: 0 18px calc(12px + env(safe-area-inset-bottom)); overflow-y: auto; }
 dialog li { display: flex; align-items: center; gap: 10px; min-height: 42px; border-bottom: 1px solid var(--line); }
-dialog li strong { width: 48px; } dialog li .avg { margin-left: auto; }
+dialog li strong { width: 48px; white-space: nowrap; } dialog .doubled li strong { width: 66px; } dialog li .avg { margin-left: auto; }
+.meaning { padding: 14px 18px calc(18px + env(safe-area-inset-bottom)); display: grid; gap: 6px; }
+.relaxed { text-align: center; font-size: .8rem; color: var(--accent); flex-shrink: 0; }
 .tag { font-style: normal; font-size: .75rem; border: 1px solid var(--muted); border-radius: 5px; padding: 1px 6px; }
 .tag.best { border-color: var(--accent); color: var(--accent); }
 
 @media (max-height: 640px) {
   .board { gap: 5px; } .card { height: 42px; font-size: 1rem; } .rating { min-height: 40px; }
-  .auction td { height: 23px; } .auction th { height: 27px; } .side { padding: 6px 2px; gap: 3px; }
+  .auction td { height: 23px; } .auction td button { height: 22px; } .auction th { height: 27px; } .side { padding: 6px 2px; gap: 3px; }
   .big { min-height: 46px; } .board .top { min-height: 44px; }
 }

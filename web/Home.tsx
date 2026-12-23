@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react'
-import type { Home, PracticeSummary, SearchResult, User } from '../shared/api'
+import type { Home, Opponents, PracticeSummary, SearchResult, User } from '../shared/api'
 import { api, useLive } from './api'
 import { Back } from './ui'
 
@@ -63,6 +63,7 @@ function Practices({ title, list, empty }: { title: string; list: PracticeSummar
       {list.map((p) => (
         <a className={`row practice ${p.status}`} key={p.id} href={`#/p/${p.id}`}>
           <span className="name">{p.partner}</span>
+          {p.opponents === 'compete' && <em className="tag">競叫</em>}
           <span className="muted">{p.finished}／{p.boards}副</span>
         </a>
       ))}
@@ -109,13 +110,14 @@ function Search({ invite }: { invite: (id: number) => Promise<void> }) {
 export function NewPractice({ friendId }: { friendId: number }) {
   const { data } = useLive<Home>('/home')
   const [boards, setBoards] = useState(8)
+  const [opponents, setOpponents] = useState<Opponents>('pass')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const friend = data?.friends.find((f) => f.id === friendId)
   const start = async () => {
     setBusy(true)
     try {
-      const { id } = await api<{ id: string }>('POST', '/practices', { friendId, boards })
+      const { id } = await api<{ id: string }>('POST', '/practices', { friendId, boards, opponents })
       location.replace(`#/p/${id}`)
     } catch (e) {
       setError((e as Error).message)
@@ -133,6 +135,10 @@ export function NewPractice({ friendId }: { friendId: number }) {
             <button aria-label="減少一副" disabled={boards <= 1} onClick={() => setBoards(boards - 1)}>−</button>
             <output><b>{boards}</b>副</output>
             <button aria-label="增加一副" disabled={boards >= 32} onClick={() => setBoards(boards + 1)}>＋</button>
+          </div>
+          <div className="choice" role="group" aria-label="東西方">
+            <button aria-pressed={opponents === 'pass'} onClick={() => setOpponents('pass')}>對手pass</button>
+            <button aria-pressed={opponents === 'compete'} onClick={() => setOpponents('compete')}>對手競叫</button>
           </div>
           {error && <p className="error" role="alert">{error}</p>}
           <button className="primary big" disabled={busy} onClick={start}>開始</button>

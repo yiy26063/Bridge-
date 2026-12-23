@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import { config } from '../config'
-import { contractOf, dealerOf, isAuctionOver, isLegalCall, vulOf } from '../shared/bridge'
-import { averageScore, countKey, findAverage, rankContracts, scoreContract, starsFor, toImp, type TrickCounts } from '../shared/scoring'
+import {
+  bidRank, contractOf, dealerOf, isAuctionOver, isLegalCall, SEATS, STRAINS, vulOf, type Contract, type Seat, type Vul,
+} from '../shared/bridge'
+import {
+  averageScore, bestCompetitive, compareCompetitive, countKey, findAverage, rankCompetitive, rankContracts, scoreContract, starsFor, toImp,
+  type TrickCounts,
+} from '../shared/scoring'
+import passMode from './fixtures/pass-mode.json'
 
 const calls = (s: string) => s.split(' ').filter(Boolean)
 
@@ -46,6 +52,131 @@ describe('計分', () => {
     expect(findAverage(list, null).average).toBe(0)
     expect(findAverage(list, { level: 4, strain: 'S', declarer: 'S' }).average).toBe(-250)
     expect(findAverage(list, { level: 1, strain: 'N', declarer: 'S' }).declarers).toEqual(['N', 'S'])
+  })
+})
+
+describe('賭倍', () => {
+  it.each([
+    [4, 'S', 10, false, 1, 590], [4, 'S', 10, true, 1, 790], [4, 'S', 11, false, 1, 690], [2, 'C', 8, false, 1, 180],
+    [2, 'H', 8, false, 1, 470], [1, 'N', 7, false, 1, 180], [3, 'N', 9, false, 2, 800], [1, 'C', 8, true, 2, 630],
+    [4, 'S', 9, false, 1, -100], [4, 'S', 8, false, 1, -300], [4, 'S', 7, false, 1, -500], [4, 'S', 6, false, 1, -800],
+    [4, 'S', 9, true, 1, -200], [4, 'S', 8, true, 1, -500], [4, 'S', 7, true, 1, -800], [4, 'S', 8, true, 2, -1000],
+  ] as const)('%i%s拿%i墩，有身價=%s，賭倍%i，得%i分', (level, strain, tricks, vul, doubled, score) => {
+    expect(scoreContract(level, strain, tricks, vul, doubled)).toBe(score)
+  })
+
+  it('只能賭倍敵方的叫品，再賭倍敵方的賭倍', () => {
+    const legal = (s: string) => ['X', 'XX'].map((c) => isLegalCall(calls(s), c))
+    expect(legal('')).toEqual([false, false])
+    expect(legal('P')).toEqual([false, false])
+    expect(legal('1S')).toEqual([true, false])
+    expect(legal('1S P')).toEqual([false, false])
+    expect(legal('1S P P')).toEqual([true, false])
+    expect(legal('1S X')).toEqual([false, true])
+    expect(legal('1S X P')).toEqual([false, false])
+    expect(legal('1S X P P')).toEqual([false, true])
+    expect(legal('1S X XX')).toEqual([false, false])
+    expect(legal('1S X 2S')).toEqual([true, false])
+    expect(isLegalCall(calls('1S X'), '1N')).toBe(true)
+  })
+
+  it('合約記錄賭倍，之後有新叫品就取消', () => {
+    expect(contractOf('N', calls('1S X P P P'))).toEqual({ level: 1, strain: 'S', declarer: 'N', doubled: 1 })
+    expect(contractOf('N', calls('1S X XX P P P'))).toEqual({ level: 1, strain: 'S', declarer: 'N', doubled: 2 })
+    expect(contractOf('N', calls('1S X 2S P P P'))).toEqual({ level: 2, strain: 'S', declarer: 'N' })
+    expect(contractOf('N', calls('1S 2H P P P'))).toEqual({ level: 2, strain: 'H', declarer: 'E' })
+  })
+})
+
+describe('競叫的最佳合約', () => {
+  /** 每家每個王牌固定拿幾墩，沒寫的是3墩 */
+  const fixed = (tricks: Record<string, number>): TrickCounts => {
+    const counts: TrickCounts = {}
+    for (const s of STRAINS) for (const d of SEATS) {
+      const n = tricks[s + d] ?? tricks[s + (d === 'N' || d === 'S' ? 'NS' : 'EW')] ?? 3
+      counts[countKey(s, d)] = Array(14).fill(0).with(n, 200)
+    }
+    return counts
+  }
+  const best = (c: TrickCounts, vul: Vul, dealer: Seat = 'N') => bestCompetitive(rankCompetitive(c, vul), dealer)
+
+  it('東西犧牲：南北4黑桃420分，東西5紅心賭倍倒2只輸300分', () => {
+    expect(best(fixed({ SNS: 10, HEW: 9 }), 'none'))
+      .toEqual({ contract: { level: 5, strain: 'H' }, declarers: ['E', 'W'], average: 300, doubled: 1 })
+  })
+  it('東西有身價時犧牲要輸500分，不划算，停在4黑桃', () => {
+    expect(best(fixed({ SNS: 10, HEW: 9 }), 'ew')).toEqual({ contract: { level: 4, strain: 'S' }, declarers: ['N', 'S'], average: 420 })
+  })
+  it('東西的合約：2紅心做成，南北以負110分表示', () => {
+    // 南北有身價，2黑桃賭倍倒1要輸200分
+    expect(best(fixed({ SNS: 7, HEW: 8 }), 'ns')).toEqual({ contract: { level: 2, strain: 'H' }, declarers: ['E', 'W'], average: -110 })
+    // 無身價時2黑桃賭倍倒1只輸100分，比輸110分好
+    expect(best(fixed({ SNS: 7, HEW: 8 }), 'none')).toEqual({ contract: { level: 2, strain: 'S' }, declarers: ['N', 'S'], average: -100, doubled: 1 })
+  })
+  it('雙方都能做成1無王時，發牌方先叫到', () => {
+    expect(best(fixed({ NNS: 7, NEW: 7 }), 'none', 'S')).toMatchObject({ contract: { level: 1, strain: 'N' }, declarers: ['N', 'S'], average: 90 })
+    expect(best(fixed({ NNS: 7, NEW: 7 }), 'none', 'W')).toMatchObject({ contract: { level: 1, strain: 'N' }, declarers: ['E', 'W'], average: -90 })
+  })
+  it('誰都做不成任何合約時是pass', () => {
+    expect(best(fixed({}), 'none')).toEqual({ contract: null, declarers: [], average: 0 })
+  })
+  it('同一方兩家墩數不同時，由較好的一家作莊', () => {
+    expect(best(fixed({ SN: 9, SS: 10 }), 'none')).toMatchObject({ contract: { level: 4, strain: 'S' }, declarers: ['S'], average: 420 })
+    expect(best(fixed({ SE: 10, SW: 9 }), 'none')).toMatchObject({ contract: { level: 4, strain: 'S' }, declarers: ['E'], average: -420 })
+  })
+
+  it('取不賭倍與被賭倍中對莊家較差的平均', () => {
+    const c = fixed({})
+    // 4黑桃一半剛好、一半倒2：不賭倍(420-100)/2=160，被賭倍(590-300)/2=145
+    for (const d of SEATS) c['S' + d] = Array(14).fill(0).with(10, 100).with(8, 100)
+    const four = rankCompetitive(c, 'none').filter((e) => e.contract?.level === 4 && e.contract.strain === 'S')
+    expect(four).toEqual([
+      { contract: { level: 4, strain: 'S' }, declarers: ['N', 'S'], average: 145, doubled: 1 },
+      { contract: { level: 4, strain: 'S' }, declarers: ['E', 'W'], average: -145, doubled: 1 },
+    ])
+  })
+
+  it('任何一方從最佳合約再往上叫都不會更好', () => {
+    let seed = 1
+    const rand = () => (seed = (seed * 48271) % 2147483647) / 2147483647
+    for (let k = 0; k < 200; k++) {
+      const c: TrickCounts = {}
+      for (const s of STRAINS) for (const d of SEATS) {
+        c[s + d] = Array(14).fill(0)
+        const center = Math.floor(rand() * 11)
+        for (let i = 0; i < 20; i++) c[s + d][center + Math.floor(rand() * 4)]++
+      }
+      const list = rankCompetitive(c, 'none')
+      const found = bestCompetitive(list, SEATS[k % 4])
+      const rank = found.contract ? bidRank(found.contract.level + found.contract.strain) : -1
+      for (const e of list) {
+        if (!e.contract || bidRank(e.contract.level + e.contract.strain) <= rank) continue
+        if (e.declarers[0] === 'N' || e.declarers[0] === 'S') expect(e.average).toBeLessThanOrEqual(found.average)
+        else expect(e.average).toBeGreaterThanOrEqual(found.average)
+      }
+    }
+  })
+
+  it('實際合約照實際賭倍計算，並出現在清單中', () => {
+    const c = fixed({ SNS: 10 })
+    const play = (doubled?: 1 | 2) => compareCompetitive(c, 'none', 'N', { level: 5, strain: 'S', declarer: 'N', ...(doubled && { doubled }) })
+    expect([play().yours.average, play(1).yours.average, play(2).yours.average]).toEqual([-50, -100, -200])
+    const { all, yours } = play(2)
+    expect(all).toContain(yours)
+    expect(compareCompetitive(c, 'none', 'N', null).yours.average).toBe(0)
+  })
+})
+
+describe('對手pass模式與之前相同', () => {
+  // 固定資料由加入競叫之前的程式產生
+  it.each(passMode)('有身價=$vulnerable的平均、排序與星數', ({ vulnerable, counts, best, all, yours }) => {
+    const list = rankContracts(counts as unknown as TrickCounts, vulnerable)
+    expect(list.map((e) => [e.contract ? e.contract.level + e.contract.strain : 'P', e.declarers.join(''), e.average])).toEqual(all)
+    expect(list[0]).toEqual(best)
+    for (const y of yours) {
+      const { average } = findAverage(list, y.contract as Contract | null)
+      expect([average, starsFor(average, list[0].average, config.starThresholds)]).toEqual([y.average, y.stars])
+    }
   })
 })
 

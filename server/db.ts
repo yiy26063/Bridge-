@@ -36,7 +36,7 @@ export function openDb(path: string): DB {
       board_count INTEGER NOT NULL,
       created_at INTEGER NOT NULL
     );
-    -- kind目前是human或auto_pass，日後機器人可用新的kind，不需改表
+    -- kind是human、auto_pass或ben
     CREATE TABLE IF NOT EXISTS practice_seats (
       practice_id TEXT NOT NULL REFERENCES practices(id),
       seat TEXT NOT NULL CHECK (seat IN ('N','E','S','W')),
@@ -59,7 +59,7 @@ export function openDb(path: string): DB {
       finished_at INTEGER,
       UNIQUE (practice_id, number)
     );
-    -- 四家的叫品都存，call是文字，日後可存X與XX
+    -- 四家的叫品都存，call是文字，包含X與XX
     CREATE TABLE IF NOT EXISTS calls (
       board_id INTEGER NOT NULL REFERENCES boards(id),
       idx INTEGER NOT NULL,
@@ -67,6 +67,20 @@ export function openDb(path: string): DB {
       call TEXT NOT NULL,
       PRIMARY KEY (board_id, idx)
     );
+    -- 機器人叫品的說明原文，由/explain取得
+    CREATE TABLE IF NOT EXISTS call_meanings (
+      board_id INTEGER NOT NULL REFERENCES boards(id),
+      idx INTEGER NOT NULL,
+      raw TEXT NOT NULL,
+      PRIMARY KEY (board_id, idx)
+    );
+    -- 競叫的牌抽樣時放寬了多少，都是0表示沒有放寬
+    CREATE TABLE IF NOT EXISTS samplings (
+      board_id INTEGER PRIMARY KEY REFERENCES boards(id),
+      relaxed_hcp INTEGER NOT NULL,
+      relaxed_length INTEGER NOT NULL
+    );
+    -- 對手pass的牌在建立時就排入，競叫的牌要等叫完並取得所有說明才排入
     -- trick_counts存各王牌與莊家的墩數分布，平均得分由它算出
     CREATE TABLE IF NOT EXISTS analyses (
       board_id INTEGER PRIMARY KEY REFERENCES boards(id),

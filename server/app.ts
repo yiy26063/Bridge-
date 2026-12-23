@@ -4,7 +4,10 @@ import cookie from '@fastify/cookie'
 import argon2 from 'argon2'
 import Fastify, { type FastifyRequest } from 'fastify'
 import { config } from '../config'
-import type { Home, SearchResult, User } from '../shared/api'
+import type { Home, Opponents, SearchResult, User } from '../shared/api'
+import { describeMeaning } from '../shared/meaning'
+import type { Bot } from './ben'
+import { Bots } from './bots'
 import type { DB } from './db'
 import { Limiter } from './limiter'
 import { AppError, Practices } from './practices'
@@ -25,7 +28,7 @@ declare module 'fastify' {
   interface FastifyRequest { user: User }
 }
 
-export function buildApp(db: DB, wakeAnalyzer: () => void) {
+export function buildApp(db: DB, wakeAnalyzer: () => void, bot?: Bot, retryDelaysMs = config.ben.retryDelaysMs) {
   const app = Fastify({ trustProxy: config.trustProxy, bodyLimit: 16 * 1024 })
   const practices = new Practices(db)
   const streams = new Map<number, Set<ServerResponse>>()
@@ -41,6 +44,13 @@ export function buildApp(db: DB, wakeAnalyzer: () => void) {
   const notify = (...userIds: number[]) => {
     for (const id of userIds) for (const res of streams.get(id) ?? []) res.write('data: update\n\n')
   }
+
+  const bots = new Bots(practices, bot, {
+    retryDelaysMs,
+    onChange: (boardId) => notify(...practices.playersOf(boardId)),
+    onReady: wakeAnalyzer,
+  })
+  const boardView = (id: string, n: number, userId: number) => practices.boardView(id, n, userId, (b) => bots.hasFailed(b))
 
   app.register(cookie)
   app.decorateRequest('user', null as unknown as User)
@@ -176,23 +186,26 @@ export function buildApp(db: DB, wakeAnalyzer: () => void) {
       return {}
     })
 
-    api.post<{ Body: { friendId: number; boards?: number } }>('/api/practices', {
+    api.post<{ Body: { friendId: number; boards?: number; opponents?: Opponents } }>('/api/practices', {
       schema: {
         body: {
           type: 'object', required: ['friendId'],
           properties: {
             friendId: { type: 'integer' },
             boards: { type: 'integer', minimum: 1, maximum: config.maxBoards, default: config.defaultBoards },
+            opponents: { type: 'string', enum: ['pass', 'compete'], default: 'pass' },
           },
         },
       },
     }, async (req) => {
-      const { friendId, boards } = req.body
+      const { friendId, boards, opponents } = req.body
       const friend = db.prepare(`SELECT 1 FROM friendships WHERE accepted = 1 AND
         ((requester_id = :me AND addressee_id = :other) OR (requester_id = :other AND addressee_id = :me))`)
         .get({ me: req.user.id, other: friendId })
       if (!friend) throw new AppError(403, '只能和好友開始練習')
-      const id = practices.create(req.user.id, friendId, boards!)
+      if (opponents === 'compete' && !bots.available) throw new AppError(503, '這個網站沒有設定競叫機器人，請選「對手pass」')
+      const id = practices.create(req.user.id, friendId, boards!, opponents!)
+      for (const board of practices.botBoardsOf(id, req.user.id)) bots.kick(board)
       wakeAnalyzer()
       notify(friendId, req.user.id)
       return { id }
@@ -202,7 +215,7 @@ export function buildApp(db: DB, wakeAnalyzer: () => void) {
 
     const boardParams = { type: 'object', properties: { n: { type: 'integer' } } } as const
     api.get<{ Params: { id: string; n: number } }>('/api/practices/:id/boards/:n', { schema: { params: boardParams } },
-      async (req) => practices.boardView(req.params.id, req.params.n, req.user.id))
+      async (req) => boardView(req.params.id, req.params.n, req.user.id))
 
     api.post<{ Params: { id: string; n: number }; Body: { call: string; index: number } }>('/api/practices/:id/boards/:n/calls', {
       schema: {
@@ -214,10 +227,28 @@ export function buildApp(db: DB, wakeAnalyzer: () => void) {
       },
     }, async (req) => {
       const { id, n } = req.params
-      const { partnerId, finished } = practices.call(id, n, req.user.id, req.body.call, req.body.index)
-      if (finished) wakeAnalyzer()
+      const { partnerId, finished, botBoard } = practices.call(id, n, req.user.id, req.body.call, req.body.index)
+      if (botBoard !== undefined) bots.kick(botBoard)
+      else if (finished) wakeAnalyzer()
       notify(partnerId, req.user.id)
-      return practices.boardView(id, n, req.user.id)
+      return boardView(id, n, req.user.id)
+    })
+
+    api.get<{ Params: { id: string; n: number; index: number } }>('/api/practices/:id/boards/:n/calls/:index', {
+      schema: { params: { type: 'object', properties: { n: { type: 'integer' }, index: { type: 'integer' } } } },
+    }, async (req) => {
+      const { id, n, index } = req.params
+      const board = practices.botCallBoard(id, n, req.user.id, index)
+      const raw = await bots.meaning(board, index).catch(() => {
+        throw new AppError(503, '機器人暫時沒有回應，請稍後再試')
+      })
+      return describeMeaning(raw)
+    })
+
+    /** 機器人停下後由玩家要求再試，同一個練習停下的牌一起重試 */
+    api.post<{ Params: { id: string } }>('/api/practices/:id/retry', async (req) => {
+      for (const board of practices.botBoardsOf(req.params.id, req.user.id)) if (bots.hasFailed(board)) bots.kick(board)
+      return {}
     })
 
     api.get('/api/events', (req, reply) => {
@@ -237,8 +268,9 @@ export function buildApp(db: DB, wakeAnalyzer: () => void) {
   })
 
   app.addHook('preClose', async () => {
+    bots.stop()
     for (const set of streams.values()) for (const res of set) res.end()
   })
 
-  return { app, onAnalysisDone: (boardId: number) => notify(...practices.playersIfFinished(boardId)) }
+  return { app, bots, onAnalysisDone: (boardId: number) => notify(...practices.playersIfFinished(boardId)) }
 }

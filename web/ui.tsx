@@ -9,7 +9,9 @@ export const Bid = ({ level, strain }: { level: number | string; strain: Strain 
   <span className="bid" aria-label={`${level}${SUIT_NAME[strain]}`}>{level}<i className={`s-${strain}`}>{GLYPH[strain]}</i></span>
 )
 export const CallText = ({ call }: { call: string }) =>
-  call === 'P' ? <span className="pass">Pass</span> : <Bid level={call[0]} strain={call[1] as Strain} />
+  call === 'P' ? <span className="pass">Pass</span>
+    : call === 'X' || call === 'XX' ? <span className={call === 'X' ? 'double' : 'redouble'} aria-label={call === 'X' ? '賭倍' : '再賭倍'}>{call}</span>
+    : <Bid level={call[0]} strain={call[1] as Strain} />
 
 export const seatsText = (seats: Seat[]) => SEATS.filter((s) => seats.includes(s)).map((s) => SEAT_NAME[s]).join('／')
 

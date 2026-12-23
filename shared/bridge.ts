@@ -4,12 +4,14 @@ export type Seat = (typeof SEATS)[number]
 export const STRAINS = ['C', 'D', 'H', 'S', 'N'] as const
 export type Strain = (typeof STRAINS)[number]
 export type Vul = 'none' | 'ns' | 'ew' | 'both'
-/** 'P'或'1C'到'7N' */
+/** 'P'、'X'、'XX'或'1C'到'7N' */
 export type Call = string
 export interface Contract {
   level: number
   strain: Strain
   declarer: Seat
+  /** 1是賭倍，2是再賭倍，沒有則不存在 */
+  doubled?: 1 | 2
 }
 
 export const seatAt = (dealer: Seat, index: number): Seat => SEATS[(SEATS.indexOf(dealer) + index) % 4]
@@ -39,10 +41,15 @@ export function isAuctionOver(calls: Call[]): boolean {
   return calls.length >= 4 && calls.slice(-3).every((c) => c === 'P')
 }
 
-/** 東西一律pass，所以南北沒有合法的賭倍，這裡只接受pass與更高的叫品 */
+/** 賭倍只能對敵方的叫品，再賭倍只能對敵方的賭倍。東西都pass時，南北自然不能賭倍 */
 export function isLegalCall(calls: Call[], call: Call): boolean {
   if (isAuctionOver(calls)) return false
   if (call === 'P') return true
+  if (call === 'X' || call === 'XX') {
+    const last = calls.findLastIndex((c) => c !== 'P')
+    if (last < 0 || (calls.length - last) % 2 === 0) return false
+    return call === 'XX' ? calls[last] === 'X' : bidRank(calls[last]) >= 0
+  }
   const rank = bidRank(call)
   return rank >= 0 && rank > highestBid(calls)
 }
@@ -56,5 +63,9 @@ export function contractOf(dealer: Seat, calls: Call[]): Contract | null {
   const first = calls.findIndex(
     (c, i) => bidRank(c) >= 0 && c[1] === strain && sameSide(seatAt(dealer, i), side),
   )
-  return { level: Number(calls[last][0]), strain, declarer: seatAt(dealer, first) }
+  const contract: Contract = { level: Number(calls[last][0]), strain, declarer: seatAt(dealer, first) }
+  const after = calls.slice(last + 1)
+  if (after.includes('XX')) contract.doubled = 2
+  else if (after.includes('X')) contract.doubled = 1
+  return contract
 }

@@ -18,7 +18,7 @@ beforeAll(async () => {
   await new Promise<void>((resolve) => {
     analyzer = new Analyzer(db, {
       // 單一worker，完成順序才固定
-      workers: 1, samples: 6, chunkSize: 2, workerUrl: new URL('../dist/worker.mjs', import.meta.url),
+      workers: 1, samples: 6, maxSampleTries: 100_000, chunkSize: 2, workerUrl: new URL('../dist/worker.mjs', import.meta.url),
       onDone: (id) => { done.push(id); if (done.length === 3) resolve() },
     })
     analyzer.start()

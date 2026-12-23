@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Analysis, BoardView, PracticeView } from '../shared/api'
-import { bidRank, highestBid, isVul, STRAINS, type Contract, type Seat } from '../shared/bridge'
+import { bidRank, highestBid, isLegalCall, isVul, STRAINS, type Contract, type Seat } from '../shared/bridge'
+import type { Meaning } from '../shared/meaning'
 import type { ContractAverage } from '../shared/scoring'
 import { api, useLive } from './api'
 import { Back, Bid, CallText, Chevron, HandRow, SEAT_NAME, seatsText, Stars } from './ui'
@@ -29,6 +30,8 @@ export function Board({ id, number }: { id: string; number: number }) {
   if (!p) return error ? <Problem message={error} /> : null
 
   const total = p.boards.length
+  const compete = p.opponents === 'compete'
+  const meanings = compete ? `/practices/${id}/boards/${number}/calls` : undefined
   const link = (n: number) => `#/p/${id}/${n}`
   const partnerSeat: Seat = p.seat === 'N' ? 'S' : 'N'
   // 從下一副開始找輪到我的牌，繞一圈
@@ -45,19 +48,19 @@ export function Board({ id, number }: { id: string; number: number }) {
       {b && (b.result ? (
         <>
           <HandRow hand={b.result.partnerHand} seat={partnerSeat} label={p.partner} />
-          <Result key={number} board={b} me={p.seat} contract={b.result.contract} analysis={b.result.analysis} />
+          <Result key={number} meanings={meanings} board={b} me={p.seat} contract={b.result.contract} analysis={b.result.analysis} />
           <HandRow hand={b.hand} seat={p.seat} label="你" />
-          <Rating analysis={b.result.analysis} />
+          {b.bot === 'failed' ? <Retry id={id} reload={board.reload} /> : <Rating analysis={b.result.analysis} compete={compete} />}
           {number < total
             ? <a className="button primary big" href={link(number + 1)}>下一副</a>
             : <a className="button primary big" href="#/">回首頁</a>}
         </>
       ) : (
         <>
-          <Auction board={b} me={p.seat} />
+          <Auction key={number} board={b} me={p.seat} meanings={meanings} />
           <HandRow hand={b.hand} seat={p.seat} label="你" />
           {b.turn === 'mine' ? (
-            <BidBox key={`${number}-${b.calls.length}`} calls={b.calls} send={async (call) => {
+            <BidBox key={`${number}-${b.calls.length}`} calls={b.calls} compete={compete} send={async (call) => {
               try {
                 await api('POST', `/practices/${id}/boards/${number}/calls`, { call, index: b.calls.length })
               } finally {
@@ -67,15 +70,33 @@ export function Board({ id, number }: { id: string; number: number }) {
             }} />
           ) : (
             <div className="waiting">
-              <p>等待{p.partner}叫牌</p>
+              {b.bot === 'failed' ? <Retry id={id} reload={board.reload} /> : <p>{b.bot ? '對手思考中' : `等待${p.partner}叫牌`}</p>}
               {nextMine
                 ? <a className="button primary big" href={link(nextMine)}>先叫下一副</a>
-                : <p className="muted">其他副也都叫完你的部分了，對方叫牌後會自動更新</p>}
+                : <p className="muted">其他副也都叫完你的部分了，有人叫牌後會自動更新</p>}
             </div>
           )}
         </>
       ))}
     </main>
+  )
+}
+
+/** 機器人停下時，進度都還在，可以要求再試 */
+function Retry({ id, reload }: { id: string; reload: () => void }) {
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const retry = async () => {
+    setBusy(true)
+    await api('POST', `/practices/${id}/retry`).then(() => setError(''), (e: Error) => setError(e.message))
+    setBusy(false)
+    reload()
+  }
+  return (
+    <div className="retry" role="alert">
+      <p>{error || '對手暫時沒有回應，進度已保留，請稍後再試'}</p>
+      <button disabled={busy} onClick={retry}>再試一次</button>
+    </div>
   )
 }
 
@@ -85,8 +106,10 @@ const Step = ({ to, label, flip }: { to?: string; label: string; flip?: boolean 
 
 const COLUMNS: Seat[] = ['W', 'N', 'E', 'S']
 
-function Auction({ board, me }: { board: BoardView; me: Seat }) {
+/** meanings是查詢說明的路徑，有給時東西的叫品可以點 */
+function Auction({ board, me, meanings }: { board: BoardView; me: Seat; meanings?: string }) {
   const scroller = useRef<HTMLDivElement>(null)
+  const [asked, setAsked] = useState<number>()
   const { calls, dealer, vul, turn } = board
   useEffect(() => {
     scroller.current?.scrollTo(0, scroller.current.scrollHeight)
@@ -110,16 +133,53 @@ function Auction({ board, me }: { board: BoardView; me: Seat }) {
         <tbody>
           {rows.map((r, i) => (
             <tr key={i}>
-              {COLUMNS.map((s, j) => <td key={s}>{r[j] === '?' ? <span className="turn">?</span> : r[j] && <CallText call={r[j]} />}</td>)}
+              {COLUMNS.map((s, j) => {
+                const call = r[j]
+                const index = i * 4 + j - COLUMNS.indexOf(dealer)
+                return (
+                  <td key={s}>
+                    {call === '?' ? <span className="turn">?</span>
+                      : call && (meanings && (s === 'E' || s === 'W')
+                        ? <button onClick={() => setAsked(index)}><CallText call={call} /></button>
+                        : <CallText call={call} />)}
+                  </td>
+                )
+              })}
             </tr>
           ))}
         </tbody>
       </table>
+      {meanings && asked !== undefined && (
+        <MeaningDialog path={`${meanings}/${asked}`} call={calls[asked]} seat={COLUMNS[(COLUMNS.indexOf(dealer) + asked) % 4]} close={() => setAsked(undefined)} />
+      )}
     </div>
   )
 }
 
-function BidBox({ calls, send }: { calls: string[]; send: (call: string) => Promise<void> }) {
+function MeaningDialog({ path, call, seat, close }: { path: string; call: string; seat: Seat; close: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const [data, setData] = useState<Meaning>()
+  const [error, setError] = useState('')
+  useEffect(() => {
+    dialog.current?.showModal()
+    let current = true
+    api<Meaning>('GET', path).then((d) => current && setData(d), (e: Error) => current && setError(e.message))
+    return () => { current = false }
+  }, [path])
+  return (
+    <dialog ref={dialog} onClose={close} onClick={(e) => e.target === dialog.current && dialog.current?.close()}>
+      <header><h2>{SEAT_NAME[seat]}家叫<CallText call={call} /></h2><button onClick={() => dialog.current?.close()}>關閉</button></header>
+      <div className="meaning">
+        {error && <p className="error" role="alert">{error}</p>}
+        {!data && !error && <p className="muted" role="status">讀取中</p>}
+        {data?.title && <strong>{data.title}</strong>}
+        {data?.lines.map((l) => <p key={l}>{l}</p>)}
+      </div>
+    </dialog>
+  )
+}
+
+function BidBox({ calls, compete, send }: { calls: string[]; compete: boolean; send: (call: string) => Promise<void> }) {
   const [picked, setPicked] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -147,10 +207,15 @@ function BidBox({ calls, send }: { calls: string[]; send: (call: string) => Prom
         }))}
       </div>
       {error && <p className="error" role="alert">{error}</p>}
-      <div className="confirm">
+      <div className={compete ? 'confirm compete' : 'confirm'}>
         <button data-call="P" aria-pressed={picked === 'P'} disabled={busy} onClick={() => setPicked('P')}>Pass</button>
+        {compete && ['X', 'XX'].map((call) => (
+          <button key={call} data-call={call} aria-pressed={picked === call} disabled={busy || !isLegalCall(calls, call)} onClick={() => setPicked(call)}>
+            <CallText call={call} />
+          </button>
+        ))}
         <button className="primary" disabled={!picked || busy} onClick={submit}>
-          {picked ? <>確定叫{picked === 'P' ? 'Pass' : <Bid level={picked[0]} strain={picked[1] as Contract['strain']} />}</> : '請選擇叫品'}
+          {picked ? <>確定叫{picked === 'P' ? 'Pass' : <CallText call={picked} />}</> : '請選擇叫品'}
         </button>
       </div>
     </div>
@@ -161,57 +226,65 @@ const points = (n: number) => {
   const r = Math.round(n)
   return r > 0 ? `+${r}` : r < 0 ? `−${-r}` : '0'
 }
-const ContractText = ({ contract }: { contract: ContractAverage['contract'] }) => contract ? <Bid {...contract} /> : <>Pass</>
+const ContractText = ({ contract, doubled }: Pick<ContractAverage, 'contract' | 'doubled'>) =>
+  contract ? <><Bid {...contract} />{doubled && <CallText call={doubled === 2 ? 'XX' : 'X'} />}</> : <>Pass</>
 
-function Side({ title, contract, declarers, average }: {
-  title: string; contract?: ContractAverage['contract']; declarers?: Seat[]; average?: number
+function Side({ title, contract, doubled, declarers, average }: {
+  title: string; doubled?: 1 | 2; contract?: ContractAverage['contract']; declarers?: Seat[]; average?: number
 }) {
   return (
     <div className="side">
       <h2>{title}</h2>
-      {contract !== undefined && <strong><ContractText contract={contract} /></strong>}
+      {contract !== undefined && <strong><ContractText contract={contract} doubled={doubled} /></strong>}
       {!!declarers?.length && <p>{seatsText(declarers)}家作莊</p>}
       {average !== undefined && <p className="avg"><small>平均</small>{points(average)}</p>}
     </div>
   )
 }
 
-function Result({ board, me, contract, analysis }: { board: BoardView; me: Seat; contract: Contract | null; analysis: Analysis }) {
+function Result({ board, me, meanings, contract, analysis }: { board: BoardView; me: Seat; meanings?: string; contract: Contract | null; analysis: Analysis }) {
   const done = analysis.status === 'done' ? analysis : undefined
   return (
     <div className="result">
-      <Side title="你們的合約" contract={contract} declarers={contract ? [contract.declarer] : []} average={done?.yours.average} />
-      <Auction board={board} me={me} />
-      <Side title="最佳合約" contract={done?.best.contract} declarers={done?.best.declarers} average={done?.best.average} />
+      <Side title={meanings ? '實際合約' : '你們的合約'} contract={contract} doubled={contract?.doubled} declarers={contract ? [contract.declarer] : []} average={done?.yours.average} />
+      <Auction board={board} me={me} meanings={meanings} />
+      <Side title="最佳合約" contract={done?.best.contract} doubled={done?.best.doubled} declarers={done?.best.declarers} average={done?.best.average} />
     </div>
   )
 }
 
-function Rating({ analysis }: { analysis: Analysis }) {
+function Rating({ analysis, compete }: { analysis: Analysis; compete: boolean }) {
   const dialog = useRef<HTMLDialogElement>(null)
   if (analysis.status !== 'done')
     return <div className="rating"><p className="muted" role="status">{analysis.status === 'pending' ? '計算中' : '計算失敗，重新啟動伺服器後會重算'}</p></div>
   return (
-    <div className="rating">
-      <Stars value={analysis.stars} />
-      <button onClick={() => dialog.current?.showModal()}>所有合約</button>
-      <dialog ref={dialog} onClick={(e) => e.target === dialog.current && dialog.current?.close()}>
-        <header><h2>所有合約</h2><button onClick={() => dialog.current?.close()}>關閉</button></header>
-        <ol>
-          {analysis.all.map((e) => {
-            const same = (o: ContractAverage) => JSON.stringify([o.contract, o.declarers]) === JSON.stringify([e.contract, e.declarers])
-            return (
-              <li key={JSON.stringify([e.contract, e.declarers])}>
-                <strong><ContractText contract={e.contract} /></strong>
-                <span className="muted">{seatsText(e.declarers)}</span>
-                {same(analysis.best) && <em className="tag best">最佳</em>}
-                {same(analysis.yours) && <em className="tag">你們</em>}
-                <span className="avg">{points(e.average)}</span>
-              </li>
-            )
-          })}
-        </ol>
-      </dialog>
-    </div>
+    <>
+      {analysis.relaxed && <p className="relaxed">條件已放寬</p>}
+      <div className="rating">
+        <Stars value={analysis.stars} />
+        <button onClick={() => {
+          dialog.current?.showModal()
+          // 競叫時最佳合約通常不在最上面
+          if (compete) dialog.current?.querySelector('.best')?.scrollIntoView({ block: 'center' })
+        }}>所有合約</button>
+        <dialog ref={dialog} onClick={(e) => e.target === dialog.current && dialog.current?.close()}>
+          <header><h2>所有合約</h2><button onClick={() => dialog.current?.close()}>關閉</button></header>
+          <ol className={compete ? 'doubled' : undefined}>
+            {analysis.all.map((e) => {
+              const same = (o: ContractAverage) => JSON.stringify([o.contract, o.declarers, o.doubled]) === JSON.stringify([e.contract, e.declarers, e.doubled])
+              return (
+                <li key={JSON.stringify([e.contract, e.declarers, e.doubled])}>
+                  <strong><ContractText contract={e.contract} doubled={e.doubled} /></strong>
+                  <span className="muted">{seatsText(e.declarers)}</span>
+                  {same(analysis.best) && <em className="tag best">最佳</em>}
+                  {same(analysis.yours) && <em className="tag">{compete ? '實際' : '你們'}</em>}
+                  <span className="avg">{points(e.average)}</span>
+                </li>
+              )
+            })}
+          </ol>
+        </dialog>
+      </div>
+    </>
   )
 }
