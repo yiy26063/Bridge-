@@ -1,0 +1,40 @@
+{
+  "name": "bridge-bidding",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build:worker": "esbuild server/worker.ts --bundle --platform=node --format=esm --outfile=dist/worker.mjs --log-level=warning",
+    "build:server": "esbuild server/main.ts --bundle --platform=node --format=esm --packages=external --outfile=dist/server.mjs --log-level=warning",
+    "build:web": "vite build --logLevel warn",
+    "build": "npm run build:worker && npm run build:server && npm run build:web",
+    "start": "npm run build && node dist/server.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "npm run build:worker && vitest run",
+    "benchmark": "npm run build:worker && esbuild scripts/benchmark.ts --bundle --platform=node --format=esm --packages=external --outfile=dist/benchmark.mjs --log-level=warning && node dist/benchmark.mjs"
+  },
+  "dependencies": {
+    "@fastify/cookie": "^11.1.6",
+    "@fastify/static": "^11.0.0",
+    "@vitejs/plugin-react": "^6.4.0",
+    "argon2": "^0.45.3",
+    "better-sqlite3": "^13.2.0",
+    "bridge-dds": "^1.4.0",
+    "esbuild": "^0.28.2",
+    "fastify": "^5.12.10",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "vite": "^8.4.5"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^9.6.0",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2"
+  }
+}
